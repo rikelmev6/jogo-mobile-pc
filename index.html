@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Meu Jogo 3D - Mapa e Colisões</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: Arial, sans-serif;
+        }
+        #ui {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            text-align: center;
+            pointer-events: none;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 20px;
+            border-radius: 8px;
+            z-index: 10;
+        }
+        
+        #loading-screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background-color: #111;
+            color: white;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+        }
+        #pause-menu {
+            position: absolute;
+            top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.8);
+            color: white;
+            padding: 30px;
+            border-radius: 8px;
+            text-align: center;
+            display: none; 
+            z-index: 15;
+        }
+        .btn {
+            background: #fff; color: #000;
+            border: none; padding: 10px 20px;
+            font-size: 16px; cursor: pointer; border-radius: 5px;
+            margin-top: 15px;
+        }
+        .btn:hover { background: #ddd; }
+    </style>
+</head>
+<body>
+
+    <div id="loading-screen">
+        <h1 id="loading-text">Carregando... 0%</h1>
+    </div>
+
+    <div id="pause-menu">
+        <h2>Jogo Pausado</h2>
+        <button id="resume-btn" class="btn">Continuar</button>
+    </div>
+
+    <div id="ui">
+        <h2>Clique na tela para jogar</h2>
+        <p>W, A, S, D para mover | Mouse para olhar | SHIFT para correr</p>
+        <p>ESC para pausar</p>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.164.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.164.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+        // --- 1. CONFIGURAÇÃO BÁSICA ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87ceeb);
+        scene.fog = new THREE.Fog(0x000000, 10, 50);
+
+        const fov = 50; 
+        const camera = new THREE.PerspectiveCamera(fov, window.innerWidth / window.innerHeight, 0.1, 1000);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        renderer.toneMapping = THREE.NeutralToneMapping;
+        renderer.toneMappingExposure = 2;
+        document.body.appendChild(renderer.domElement);
+
+        // --- 2. ILUMINAÇÃO ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.2);
+        dirLight.position.set(10, 20, 10);
+        dirLight.castShadow = true;
+        dirLight.shadow.camera.left = -30;
+        dirLight.shadow.camera.right = 30;
+        dirLight.shadow.camera.top = 30;
+        dirLight.shadow.camera.bottom = -30;
+        dirLight.shadow.camera.far = 100;
+        dirLight.shadow.mapSize.width = 1024; 
+        dirLight.shadow.mapSize.height = 1024;
+        dirLight.shadow.bias = -0.0005; 
+        dirLight.shadow.normalBias = 0.05;
+        dirLight.shadow.radius = 12;
+        scene.add(dirLight);
+
+        const floorGeometry = new THREE.PlaneGeometry(200, 200);
+        const floorMaterial = new THREE.MeshStandardMaterial({ color: 0x222222 });
+        const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.y = -0.1; 
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        // Gerenciador de Carregamento
+        const loadingScreen = document.getElementById('loading-screen');
+        const loadingText = document.getElementById('loading-text');
+
+        THREE.DefaultLoadingManager.onProgress = function (url, itemsLoaded, itemsTotal) {
+            const progress = ((itemsLoaded / itemsTotal) * 100).toFixed(0);
+            loadingText.innerText = `Carregando... ${progress}%`;
+        };
+
+        THREE.DefaultLoadingManager.onLoad = function () {
+            loadingScreen.style.display = 'none'; 
+            document.getElementById('ui').style.display = 'none'; 
+            gameStarted = true;
+        };
+
+        // --- 3. CARREGANDO O MAPA E AS COLISÕES ---
+        const collidables = [];
+        const loader = new GLTFLoader();
+
+        loader.load('mapa.glb', (gltf) => {
+            const mapaModel = gltf.scene;
+
+            mapaModel.scale.set(1.8, 1.8, 1.8);
+            mapaModel.position.set(0, 0, 0);
+
+            mapaModel.traverse((node) => {
+                if (node.isLight) {
+                    node.castShadow = true;
+                    node.intensity *= 3.0; 
+                    if (node.shadow) {
+                        node.shadow.mapSize.width = 1024;
+                        node.shadow.mapSize.height = 1024;
+                        node.shadow.bias = -0.0005;
+                        node.shadow.normalBias = 0.05
+                        node.shadow.radius = 12;
+                    }
+                }
+                if (node.isMesh) {
+                    if (node.name.toLowerCase().includes('colisao')) {
+                        node.visible = false;
+                        collidables.push(node);
+                    } else {
+                        node.receiveShadow = true;
+                        node.castShadow = true;
+                    }
+                }
+            });
+
+            scene.add(mapaModel);
+        }, undefined, (error) => {
+            console.error('Erro ao carregar o mapa:', error);
+        });
+
+        // --- 4. O PERSONAGEM E CÂMERA ---
+        const playerGroup = new THREE.Group(); 
+        playerGroup.position.y = 1; 
+        scene.add(playerGroup);
+
+        const cameraPivot = new THREE.Group(); 
+        cameraPivot.position.set(0, 1, 0); 
+        cameraPivot.rotation.order = 'YXZ'; 
+        playerGroup.add(cameraPivot);
+
+        camera.position.set(0, 1, 3.5); 
+        cameraPivot.add(camera);
+
+        // --- 5. CARREGANDO O MODELO DO PERSONAGEM ---
+        let mixer;
+        let idleAction, walkAction, runAction;
+        let currentAction;
+        let playerModel; 
+
+        loader.load('personagem.glb', (gltf) => {
+            playerModel = gltf.scene;
+            playerModel.scale.set(2, 2, 2); 
+            playerModel.position.y = -1; 
+            
+            playerModel.rotation.y = Math.PI; 
+            
+            playerModel.traverse(function (object) {
+                if (object.isMesh) {
+                    object.castShadow = true;
+                    object.receiveShadow = true;
+                }
+            });
+            playerGroup.add(playerModel);
+
+            const animations = gltf.animations;
+
+            if (animations && animations.length > 0) {
+                mixer = new THREE.AnimationMixer(playerModel);
+                idleAction = mixer.clipAction(animations[1]); 
+                walkAction = mixer.clipAction(animations[0]); 
+                runAction = animations.length > 2 ? mixer.clipAction(animations[2]) : walkAction;
+                idleAction.play();
+                currentAction = idleAction;
+            }
+        }, undefined, (error) => {
+            console.error('Erro ao carregar o modelo:', error);
+        });
+
+        // --- 6. CONTROLES DE MOUSE E PAUSA ---
+        const ui = document.getElementById('ui');
+        const pauseMenu = document.getElementById('pause-menu');
+        const resumeBtn = document.getElementById('resume-btn');
+        let gameStarted = false;
+
+        document.body.addEventListener('click', (e) => {
+            if (loadingScreen.style.display !== 'none' || e.target.id === 'resume-btn') return;
+            document.body.requestPointerLock();
+        });
+
+        resumeBtn.addEventListener('click', () => {
+            document.body.requestPointerLock();
+        });
+
+        document.addEventListener('pointerlockchange', () => {
+            if (document.pointerLockElement === document.body) {
+                ui.style.display = 'none';
+                pauseMenu.style.display = 'none'; 
+                gameStarted = true; 
+            } else {
+                keys.w = false; keys.a = false; keys.s = false; keys.d = false; keys.shift = false;
+
+                if (gameStarted) {
+                    pauseMenu.style.display = 'block';
+                } else {
+                    ui.style.display = 'block';
+                }
+            }
+        });
+
+        const mouseSensitivity = 0.002;
+        document.addEventListener('mousemove', (event) => {
+            if (document.pointerLockElement !== document.body) return;
+
+            cameraPivot.rotation.y -= event.movementX * mouseSensitivity;
+            cameraPivot.rotation.x -= event.movementY * mouseSensitivity;
+            cameraPivot.rotation.x = Math.max(-Math.PI / 4, Math.min(Math.PI / 4, cameraPivot.rotation.x));
+        });
+
+        // --- 7. CONTROLES DE TECLADO ---
+        const keys = { w: false, a: false, s: false, d: false, shift: false };
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = true;
+        });
+
+        document.addEventListener('keyup', (e) => {
+            if (e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = false;
+        });
+
+        // --- 8. FÍSICA BÁSICA ---
+        const gravity = -20.0; 
+        let playerVelocityY = 0; 
+
+        // --- 9. LOOP DO JOGO ---
+        const clock = new THREE.Clock();
+        const walkSpeed = 3.0;
+        const runSpeed = 7.0;
+        const rotationSmoothSpeed = 10.0; 
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const delta = Math.min(clock.getDelta(), 0.1); 
+
+            // 📌 MODIFICADO: A animação corre sempre que o menu de pausa não estiver visível.
+            // Isto garante que a personagem sai da T-pose logo no início e apenas congela no ESC.
+            if (pauseMenu.style.display !== 'block') {
+                if (mixer) mixer.update(delta);
+            }
+
+            if (document.pointerLockElement === document.body) {
+                
+                const isRunning = keys.shift;
+                const currentSpeed = isRunning ? runSpeed : walkSpeed;
+
+                let moveZ = Number(keys.s) - Number(keys.w);
+                let moveX = Number(keys.d) - Number(keys.a);
+
+                let isMoving = moveZ !== 0 || moveX !== 0;
+
+                if (isMoving) {
+                    const length = Math.sqrt(moveX * moveX + moveZ * moveZ);
+                    moveX /= length;
+                    moveZ /= length;
+
+                    const moveDirection = new THREE.Vector3(moveX, 0, moveZ);
+                    moveDirection.applyAxisAngle(new THREE.Vector3(0, 1, 0), cameraPivot.rotation.y);
+                    
+                    const oldPosition = playerGroup.position.clone();
+                    playerGroup.position.addScaledVector(moveDirection, currentSpeed * delta);
+
+                    const playerBox = new THREE.Box3();
+                    playerBox.setFromCenterAndSize(playerGroup.position, new THREE.Vector3(0.8, 2, 0.8));
+
+                    let hasCollision = false;
+                    for (let i = 0; i < collidables.length; i++) {
+                        const obstacleBox = new THREE.Box3().setFromObject(collidables[i]);
+                        if (playerBox.intersectsBox(obstacleBox)) {
+                            hasCollision = true;
+                            break; 
+                        }
+                    }
+
+                    if (hasCollision) {
+                        playerGroup.position.copy(oldPosition);
+                    }
+
+                    if (playerModel) {
+                        const targetRotationY = Math.atan2(moveDirection.x, moveDirection.z);
+                        const targetQuaternion = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), targetRotationY);
+                        playerModel.quaternion.slerp(targetQuaternion, rotationSmoothSpeed * delta);
+                    }
+                }
+
+                playerVelocityY += gravity * delta; 
+                playerGroup.position.y += playerVelocityY * delta;
+
+                if (playerGroup.position.y <= 1.0) {
+                    playerGroup.position.y = 1.0; 
+                    playerVelocityY = 0; 
+                }
+
+                if (mixer && idleAction && walkAction && runAction) {
+                    let targetAction = idleAction; 
+                    
+                    if (isMoving) {
+                        targetAction = isRunning ? runAction : walkAction; 
+                    }
+
+                    if (currentAction !== targetAction) {
+                        currentAction.fadeOut(0.2); 
+                        targetAction.reset().fadeIn(0.2).play();
+                        currentAction = targetAction;
+                    }
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        animate();
+    </script>
+</body>
+</html>
