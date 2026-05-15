@@ -10,7 +10,6 @@
             overflow: hidden;
             background-color: #000;
             font-family: Arial, sans-serif;
-            /* Evita selecionar texto ou dar zoom duplo no mobile */
             user-select: none;
             touch-action: none; 
         }
@@ -48,22 +47,22 @@
             text-align: center;
             display: none; 
             z-index: 15;
-            min-width: 200px;
+            min-width: 240px;
         }
         .btn {
             background: #fff; color: #000;
             border: none; padding: 12px 20px;
-            font-size: 16px; font-weight: bold; cursor: pointer; border-radius: 5px;
+            font-size: 15px; font-weight: bold; cursor: pointer; border-radius: 5px;
             margin-top: 10px;
             display: block; width: 100%; box-sizing: border-box;
         }
         .btn:hover { background: #ddd; }
-        .btn-resume { background: #4CAF50; color: white; margin-bottom: 20px; }
+        .btn-resume { background: #4CAF50; color: white; margin-bottom: 20px; font-size: 18px;}
         .btn-resume:hover { background: #45a049; }
 
         /* --- CONTROLES MOBILE --- */
         #mobile-controls {
-            display: none; /* Só aparece no celular */
+            display: none;
             position: absolute;
             top: 0; left: 0; width: 100%; height: 100%;
             pointer-events: none;
@@ -124,9 +123,10 @@
         <button id="resume-btn" class="btn btn-resume">▶ Continuar</button>
         
         <div style="border-top: 1px solid #555; padding-top: 15px;">
-            <h3 style="margin: 0 0 5px 0; font-size: 14px; color: #ccc;">CONFIGURAÇÕES DE GRÁFICO</h3>
-            <button id="toggle-res-btn" class="btn">Resolução: ALTA</button>
+            <h3 style="margin: 0 0 5px 0; font-size: 14px; color: #ccc;">CONFIGURAÇÕES</h3>
+            <button id="toggle-res-btn" class="btn">Resolução: BAIXA</button>
             <button id="toggle-shadow-btn" class="btn">Sombras: LIGADO</button>
+            <button id="toggle-shadow-res-btn" class="btn">Qualidade da Sombra: BAIXA</button>
         </div>
     </div>
 
@@ -165,7 +165,9 @@
         const camera = new THREE.PerspectiveCamera(fov, window.innerWidth / window.innerHeight, 0.1, 1000);
         
         const renderer = new THREE.WebGLRenderer({ antialias: true });
-        renderer.setPixelRatio(window.devicePixelRatio); // Resolução padrão
+        
+        renderer.setPixelRatio(window.devicePixelRatio * 0.5); 
+        
         renderer.setSize(window.innerWidth, window.innerHeight);
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -186,8 +188,8 @@
         dirLight.shadow.camera.bottom = -30;
         dirLight.shadow.camera.far = 100;
         
-        dirLight.shadow.mapSize.width = 1024; 
-        dirLight.shadow.mapSize.height = 1024;
+        dirLight.shadow.mapSize.width = 256; 
+        dirLight.shadow.mapSize.height = 256;
         dirLight.shadow.bias = -0.0005; 
         scene.add(dirLight);
 
@@ -226,8 +228,8 @@
                     node.castShadow = true;
                     node.intensity *= 3.0; 
                     if (node.shadow) {
-                        node.shadow.mapSize.width = 1024;
-                        node.shadow.mapSize.height = 1024;
+                        node.shadow.mapSize.width = 256;
+                        node.shadow.mapSize.height = 256;
                         node.shadow.bias = -0.0005;
                         node.shadow.normalBias = 0.05
                         node.shadow.radius = 12;
@@ -255,8 +257,27 @@
         cameraPivot.position.set(0, 1, 0); 
         cameraPivot.rotation.order = 'YXZ'; 
         playerGroup.add(cameraPivot);
+        
+        // Câmera Original
         camera.position.set(0, 1, 3.5); 
         cameraPivot.add(camera);
+
+        // --- COLISÃO DA CÂMERA (Raycaster Setup) ---
+        const cameraRaycaster = new THREE.Raycaster();
+
+        // NOVO: Definimos que o foco deve ser no rosto (Y = 1 em relação ao pivô)
+        const headLocalPos = new THREE.Vector3(0, 1, 0); 
+        const headWorldPos = new THREE.Vector3();
+
+        const pivotWorldPos = new THREE.Vector3();
+        const idealWorldPos = new THREE.Vector3();
+        const rayDirection = new THREE.Vector3();
+        const idealLocalPos = new THREE.Vector3(0, 1, 3.5); // A posição "perfeita" da câmera no mundo livre
+        
+        // Um objeto invisível para marcar onde a câmera deveria ficar caso não existisse parede
+        const idealCam = new THREE.Object3D();
+        idealCam.position.copy(idealLocalPos);
+        cameraPivot.add(idealCam);
 
         let mixer, idleAction, walkAction, runAction, currentAction, playerModel; 
 
@@ -291,70 +312,68 @@
         const mobileControls = document.getElementById('mobile-controls');
         let gameStarted = false;
 
-        // SISTEMA DE GRÁFICOS
         const toggleShadowBtn = document.getElementById('toggle-shadow-btn');
         const toggleResBtn = document.getElementById('toggle-res-btn');
+        const toggleShadowResBtn = document.getElementById('toggle-shadow-res-btn');
 
         let shadowsEnabled = true;
-        let resLevel = 2; // 0: Baixa, 1: Média, 2: Alta
+        let resLevel = 0; 
+        let shadowResLevel = 0; 
+        
         const resNames = ["BAIXA", "MÉDIA", "ALTA"];
-        const resScales = [0.5, 0.75, 1.0]; // Fator de escala dos pixels
+        const resScales = [0.5, 0.75, 1.0]; 
+        const shadowSizes = [256, 512, 1024]; 
 
         toggleShadowBtn.addEventListener('click', () => {
             shadowsEnabled = !shadowsEnabled;
             toggleShadowBtn.innerText = `Sombras: ${shadowsEnabled ? 'LIGADO' : 'DESLIGADO'}`;
-            
             renderer.shadowMap.enabled = shadowsEnabled;
-            
-            // Varre a cena pra aplicar as mudanças de sombra sem recarregar a página
             scene.traverse((child) => {
-                if (child.isLight) {
-                    child.castShadow = shadowsEnabled;
-                }
-                if (child.isMesh && child.material) {
-                    // Força a Engine a recompilar os shaders do material (Tira/Coloca sombra)
-                    child.material.needsUpdate = true; 
-                }
+                if (child.isLight) child.castShadow = shadowsEnabled;
+                if (child.isMesh && child.material) child.material.needsUpdate = true; 
             });
         });
 
         toggleResBtn.addEventListener('click', () => {
-            resLevel -= 1;
-            if (resLevel < 0) resLevel = 2; // Volta para ALTA
-            
+            resLevel = (resLevel + 1) % 3; 
             toggleResBtn.innerText = `Resolução: ${resNames[resLevel]}`;
-            // Atualiza a qualidade visual
             renderer.setPixelRatio(window.devicePixelRatio * resScales[resLevel]);
         });
 
-        // Teclado (PC)
+        toggleShadowResBtn.addEventListener('click', () => {
+            shadowResLevel = (shadowResLevel + 1) % 3; 
+            toggleShadowResBtn.innerText = `Qualidade da Sombra: ${resNames[shadowResLevel]}`;
+            const newShadowSize = shadowSizes[shadowResLevel];
+            scene.traverse((child) => {
+                if (child.isLight && child.shadow) {
+                    child.shadow.mapSize.width = newShadowSize;
+                    child.shadow.mapSize.height = newShadowSize;
+                    if (child.shadow.map) {
+                        child.shadow.map.dispose();
+                        child.shadow.map = null;
+                    }
+                }
+            });
+        });
+
         const keys = { w: false, a: false, s: false, d: false, shift: false };
         document.addEventListener('keydown', (e) => { if (e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = true; });
         document.addEventListener('keyup', (e) => { if (e.key.toLowerCase() in keys) keys[e.key.toLowerCase()] = false; });
 
-        // Inicializar o Jogo
         ui.addEventListener('click', () => {
             if (loadingScreen.style.display !== 'none') return;
             ui.style.display = 'none';
             gameStarted = true;
-            if (isTouchDevice) {
-                mobileControls.style.display = 'block';
-            } else {
-                document.body.requestPointerLock();
-            }
+            if (isTouchDevice) mobileControls.style.display = 'block';
+            else document.body.requestPointerLock();
         });
 
-        // Retomar
         resumeBtn.addEventListener('click', () => {
             pauseMenu.style.display = 'none';
-            if (isTouchDevice) {
-                mobileControls.style.display = 'block';
-            } else {
-                document.body.requestPointerLock();
-            }
+            if (isTouchDevice) mobileControls.style.display = 'block';
+            else document.body.requestPointerLock();
         });
 
-        // PointerLock (Apenas PC)
         document.addEventListener('pointerlockchange', () => {
             if (!isTouchDevice) {
                 if (document.pointerLockElement === document.body) {
@@ -371,7 +390,6 @@
         const mouseSensitivity = 0.002;
         const touchSensitivity = 0.005;
 
-        // Câmera do Mouse (PC)
         document.addEventListener('mousemove', (event) => {
             if (document.pointerLockElement !== document.body) return;
             cameraPivot.rotation.y -= event.movementX * mouseSensitivity;
@@ -380,7 +398,7 @@
         });
 
         // --- SISTEMA MOBILE (TOUCH) ---
-        let vMoveX = 0, vMoveZ = 0; // Valores do joystick
+        let vMoveX = 0, vMoveZ = 0; 
         let joystickId = null, cameraTouchId = null;
         let lastTouchX = 0, lastTouchY = 0;
 
@@ -390,7 +408,6 @@
         const pauseBtnMobile = document.getElementById('pause-btn-mobile');
         const maxJoyDistance = 40; 
 
-        // Botão de Pausar Mobile
         pauseBtnMobile.addEventListener('touchstart', (e) => {
             e.preventDefault();
             keys.w = keys.a = keys.s = keys.d = keys.shift = false;
@@ -399,11 +416,9 @@
             pauseMenu.style.display = 'block';
         }, {passive: false});
 
-        // Botão de Correr Mobile
         sprintBtn.addEventListener('touchstart', (e) => { e.preventDefault(); keys.shift = true; sprintBtn.style.background = 'rgba(255,255,255,0.5)'; }, {passive: false});
         sprintBtn.addEventListener('touchend', (e) => { e.preventDefault(); keys.shift = false; sprintBtn.style.background = 'rgba(255,255,255,0.2)'; }, {passive: false});
 
-        // Lógica do Joystick Analógico
         joyBase.addEventListener('touchstart', (e) => {
             e.preventDefault();
             const touch = e.changedTouches[0];
@@ -413,9 +428,7 @@
 
         joyBase.addEventListener('touchmove', (e) => {
             e.preventDefault();
-            for(let i=0; i<e.changedTouches.length; i++){
-                if(e.changedTouches[i].identifier === joystickId) updateJoystick(e.changedTouches[i]);
-            }
+            for(let i=0; i<e.changedTouches.length; i++) if(e.changedTouches[i].identifier === joystickId) updateJoystick(e.changedTouches[i]);
         }, {passive: false});
 
         joyBase.addEventListener('touchend', (e) => {
@@ -444,12 +457,10 @@
             }
             
             joyStick.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
-            
             vMoveX = dx / maxJoyDistance; 
             vMoveZ = dy / maxJoyDistance; 
         }
 
-        // Lógica da Câmera por Arraste na Tela
         document.addEventListener('touchstart', (e) => {
             if(!gameStarted || pauseMenu.style.display === 'block') return;
             for(let i=0; i<e.changedTouches.length; i++){
@@ -482,9 +493,7 @@
         }, {passive: false});
 
         document.addEventListener('touchend', (e) => {
-            for(let i=0; i<e.changedTouches.length; i++) {
-                if(e.changedTouches[i].identifier === cameraTouchId) cameraTouchId = null;
-            }
+            for(let i=0; i<e.changedTouches.length; i++) if(e.changedTouches[i].identifier === cameraTouchId) cameraTouchId = null;
         }, {passive: false});
 
         // --- LOOP DO JOGO ---
@@ -559,6 +568,52 @@
                     playerGroup.position.y = 1.0; 
                     playerVelocityY = 0; 
                 }
+
+               // ==========================================
+                // === LÓGICA DE COLISÃO DA CÂMERA (CORRIGIDA) ===
+                // ==========================================
+                
+                // 1. Pega as posições no mundo do "Rosto" do player e da Câmera Ideal
+                cameraPivot.localToWorld(headWorldPos.copy(headLocalPos));
+                idealCam.getWorldPosition(idealWorldPos);
+
+                // 2. Calcula a direção e distância máxima do Rosto até a Câmera
+                rayDirection.subVectors(idealWorldPos, headWorldPos);
+                const maxCamDist = rayDirection.length();
+                rayDirection.normalize();
+
+                // 3. Dispara o Raycaster do Rosto para trás
+                cameraRaycaster.set(headWorldPos, rayDirection);
+                const intersects = cameraRaycaster.intersectObjects(collidables, true);
+
+                let distFactor = 1.0; 
+
+                if (intersects.length > 0 && intersects[0].distance < maxCamDist) {
+                    const hitDist = Math.max(0, intersects[0].distance - 0.3);
+                    distFactor = hitDist / maxCamDist;
+                    distFactor = Math.max(0.15, distFactor); // Impede de entrar na malha da cabeça
+                }
+
+                // 4. O SEGREDO: Desliza a câmera entre o Rosto e a Posição Ideal
+                // Dessa forma, ela perde profundidade mas MANTÉM a altura (Y) do rosto!
+                const targetLocalPos = new THREE.Vector3().lerpVectors(headLocalPos, idealLocalPos, distFactor);
+                camera.position.lerp(targetLocalPos, 0.15); 
+                // ==========================================
+                // ==========================================
+                // --- NOVO: ESCONDER PERSONAGEM DE PERTO ---
+                // ==========================================
+                if (playerModel) {
+                    // Mede a distância da câmera até a cabeça do personagem
+                    const distToHead = camera.position.distanceTo(headLocalPos);
+                    
+                    // Se a distância for menor que 0.8 metros, esconde o personagem
+                    if (distToHead < 0.8) {
+                        playerModel.visible = false;
+                    } else {
+                        playerModel.visible = true;
+                    }
+                }
+                // ==========================================
 
                 if (mixer && idleAction && walkAction && runAction) {
                     let targetAction = idleAction; 
